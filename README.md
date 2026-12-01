@@ -11,7 +11,7 @@ HypertrophyMAX (formerly OwnPR) is a personal gym tracking application built ent
 ## Features
 
 - **Invite-only sign-in** via Catalyst hosted login — every user sees only their own data (see [Authentication](#authentication))
-- Landing page with brand identity and three buttons: **Power Through Now** (opens Today), **Current PRs** (at-a-glance snapshot) and **History** (opens the past-sessions view directly)
+- Landing page with brand identity: a full-width red **Power Through Now** button (opens Today) and, beneath it, a row of three equal tiles with gold icons: **Current PRs** (at-a-glance snapshot), **History** (opens the past-sessions view directly) and **The Plan** (your weekly plan). Tiles lift and turn gold on hover/tap; the layout fits phones down to 320px wide
 - Start a new session with body part selection and preworkout logging
 - Add exercises with set-by-set weight and rep tracking
 - Exercise locking — stay on the same exercise across sets; switch with "Next Exercise"
@@ -33,6 +33,19 @@ HypertrophyMAX (formerly OwnPR) is a personal gym tracking application built ent
 - **Why not a cross-domain token:** the app previously called the `catalystserverless.in` URL with a token from `catalyst.auth.generateAuthToken()`. On 2026-11-24 Catalyst started rejecting the SDK's internal `custom-token` request (400 `PATTERN_NOT_MATCHED`) and the SDK then hung without resolving, leaving the app stuck on "Loading…". The same-origin route needs no token at all
 - **CSRF:** `X-ZCSRF-TOKEN: zd_csrparam=<ZD_CSRF_TOKEN cookie>` is added only when that cookie is readable; an empty value is never sent (Catalyst rejects `zd_csrparam=` with `PATTERN_NOT_MATCHED`)
 - **No endless loading:** every API call has a 20-second timeout, and a `401` shows *Session expired: tap Log out and sign in again*
+
+### The Plan (weekly exercise plan)
+- **The Plan** on the landing page opens a table with one column per weekday, Monday → Sunday
+- **Today's column is highlighted in gold** (with a TODAY tag), based on the device's local day; on phones the table scrolls sideways and today's column is scrolled into view automatically
+- **Edit Plan** (next to the heading) opens a day-by-day editor:
+  - Type exercise names (no sets or reps), press Enter or **Add**; names you've logged before are suggested as you type
+  - **Next →** moves to the following day; the M T W T F S S pills jump to any day
+  - **REST DAY** marks the day as rest and automatically moves to the next day (with an **Undo**)
+  - After Sunday, a **Review your week** step shows everything; **Save Plan** stores it
+- The saved plan stays until it's changed again with Edit Plan, and follows the user to any device (stored per user in the `WeeklyPlan` table)
+- **⬇ Export JSON** downloads `hypertrophymax-plan-<date>.json`: `{ exported_at, plan: [ { day, rest, exercises }, … ] }`, Monday → Sunday
+- Limits: up to 30 exercises per day, names up to 80 characters, duplicates on the same day are ignored; a plan too large for the `WeeklyPlan.plan` column (10,000 characters) is rejected with a clear message
+- Cancelling the editor with unsaved changes asks before discarding them
 
 ### REST Day Tracking
 - Every day between the first ever log and today that has no workout session is automatically shown as a **REST DAY** row in the history view
@@ -62,7 +75,7 @@ HypertrophyMAX (formerly OwnPR) is a personal gym tracking application built ent
 - Sent via a verified Catalyst Mail sender configuration (Catalyst console → Mail → Email Configuration)
 
 ### Current PRs Quick View
-- A **Current PRs** button sits beside "Power Through Now" on the landing page
+- The **Current PRs** tile (trophy icon) sits under "Power Through Now" on the landing page
 - Opens a popup table listing every exercise ever logged with its current-best weight, reps, and sets — a live snapshot, not the full PR event history
 - Recomputed fresh from every logged set (not from the PR event log), so exercises with only a single session ever logged are still included
 
@@ -115,7 +128,7 @@ HypertrophyMAX (formerly OwnPR) is a personal gym tracking application built ent
 - Triggered daily at **8:00 AM IST** by the `rest_day_reminder` cron job
 
 ### Catalyst DataStore
-Four tables with ZCQL queries for all reads and writes. Every table has an `owner_id` column (Text, Catalyst user ID) that scopes rows to their user:
+Five tables with ZCQL queries for all reads and writes. Every table has an `owner_id` column (Text, Catalyst user ID) that scopes rows to their user:
 
 **WorkoutLog**
 | Column | Type | Notes |
@@ -143,6 +156,13 @@ Four tables with ZCQL queries for all reads and writes. Every table has an `owne
 
 **ExerciseLibrary** — each user's exercise names for the dropdown (`name`, `owner_id`; the same name can exist once per user)
 
+**WeeklyPlan** — one row per user holding their weekly plan (created 2026-12-01 in Development, table ID `20660000002328439`)
+
+| Column | Type | Notes |
+|---|---|---|
+| `owner_id` | Varchar | Catalyst user ID of the owner |
+| `plan` | Text (max 10,000 chars) | JSON: `{ "Monday": { "rest": false, "exercises": ["…"] }, …, "Sunday": { … } }` |
+
 ### Catalyst Auth Client
 - **Package:** `@zcatalyst/auth-client`
 - Used in the frontend (`src/api.js`) via `addDefaultAppHeaders()` for the Catalyst app headers, which Slate needs in order to forward `/server/...` calls to the function
@@ -168,6 +188,8 @@ All routes require a signed-in user (`401` otherwise) and only ever read or writ
 | `GET` | `/prs` | The user's PR event history |
 | `POST` | `/backfill-prs` | Rebuild the user's PR history from their logged sets |
 | `GET` | `/current-prs` | Current best weight/reps/sets per exercise (snapshot view) |
+| `GET` | `/plan` | The user's weekly plan (an empty week if none saved yet) |
+| `PUT` | `/plan` | Replace the weekly plan (validated: 7 weekdays, ≤30 exercises/day, names ≤80 chars, rest days have no exercises, stored JSON ≤10,000 chars); upserts the user's single row |
 | `GET` | `/export` | Full data export — all logs (with nested entries) + PR records, as JSON |
 
 ---
@@ -209,13 +231,16 @@ OwnPR/
     │
     └── src/
         ├── main.jsx                   # Auth gate: hosted-login redirect if signed out, then React mount
-        ├── App.jsx                    # Screen router: landing → app (today/history tabs) + Log out
-        ├── api.js                     # Same-origin fetch helpers (Catalyst headers, CSRF, 20s timeout) + signOut()
+        ├── App.jsx                    # Screen router: landing → app (today/history tabs) → plan + Log out; version label (v17)
+        ├── api.js                     # Same-origin fetch helpers (Catalyst headers, CSRF, 20s timeout) + signOut(), fetchPlan/savePlan
+        ├── plan.js                    # Shared weekday list (Monday → Sunday) + emptyPlan()
         ├── index.css                  # Global dark theme styles
         ├── App.css
         │
         └── components/
-            ├── LandingPage.jsx        # Logo + Power Through Now / Current PRs / History + "Signed in as … · Log out"
+            ├── LandingPage.jsx        # Logo + red Power Through Now + icon tiles (Current PRs / History / The Plan) + "Signed in as … · Log out"
+            ├── PlanPage.jsx           # The Plan: weekday table, today's column in gold, Edit Plan + Export JSON
+            ├── PlanEditor.jsx         # Day-by-day plan editor (add exercises, REST DAY auto-advance, review + save)
             ├── CurrentPRsModal.jsx    # Popup table of current-best weight/reps/sets per exercise
             ├── DownloadMenu.jsx       # Download JSON menu: Today / Any Day / Any Month / Legacy + pickers
             ├── TodayLog.jsx           # Active session: create, log sets, close/delete

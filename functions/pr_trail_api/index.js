@@ -29,6 +29,56 @@ function flatRow(row, tableName) {
   return row[tableName] || row;
 }
 
+// ── Weekly plan ──────────────────────────────────────────────────────────────
+const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const PLAN_MAX_EXERCISES = 30;
+const PLAN_MAX_NAME_LEN = 80;
+const PLAN_MAX_STORED_LEN = 10000; // WeeklyPlan.plan is a text column capped at 10,000 chars
+
+function emptyPlan() {
+  return Object.fromEntries(WEEKDAYS.map(d => [d, { rest: false, exercises: [] }]));
+}
+
+// Returns { plan } with a cleaned plan, or { error } describing what's wrong
+function normalizePlan(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return { error: 'plan must be an object keyed by weekday' };
+  const keys = Object.keys(input);
+  const extra = keys.filter(k => !WEEKDAYS.includes(k));
+  if (extra.length) return { error: `Unknown day(s): ${extra.join(', ')}` };
+  const plan = {};
+  for (const day of WEEKDAYS) {
+    const d = input[day] || {};
+    if (typeof d !== 'object' || Array.isArray(d)) return { error: `${day} must be an object` };
+    const rest = d.rest === true;
+    if (d.exercises !== undefined && !Array.isArray(d.exercises)) return { error: `${day}.exercises must be a list` };
+    const seen = new Set();
+    const exercises = [];
+    for (const raw of d.exercises || []) {
+      if (typeof raw !== 'string') return { error: `${day} has an exercise that isn't text` };
+      const name = raw.trim();
+      if (!name) continue;
+      if (name.length > PLAN_MAX_NAME_LEN) return { error: `"${name.slice(0, 20)}…" is longer than ${PLAN_MAX_NAME_LEN} characters` };
+      const key = name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      exercises.push(name);
+    }
+    if (exercises.length > PLAN_MAX_EXERCISES) return { error: `${day} has more than ${PLAN_MAX_EXERCISES} exercises` };
+    plan[day] = { rest, exercises: rest ? [] : exercises };
+  }
+  if (JSON.stringify(plan).length > PLAN_MAX_STORED_LEN) return { error: 'The plan is too long to save. Remove a few exercises and try again.' };
+  return { plan };
+}
+
+function parseStoredPlan(text) {
+  try {
+    const { plan } = normalizePlan(JSON.parse(text));
+    return plan || emptyPlan();
+  } catch {
+    return emptyPlan();
+  }
+}
+
 // Exercises where LESS weight means MORE strength (assisted machines)
 const INVERTED_WEIGHT_EXERCISES = new Set(['Assisted Dips', 'Assisted Pullups']);
 
@@ -486,6 +536,33 @@ module.exports = async (req, res) => {
         logs: exportedLogs,
         prs: exportedPrs
       });
+    }
+
+    // GET /plan  (the user's weekly plan; empty week if none saved yet)
+    if (method === 'GET' && path.endsWith('/plan')) {
+      const rows = await zcql.executeZCQLQuery(
+        `SELECT * FROM WeeklyPlan WHERE owner_id = '${uid}' LIMIT 0, 1`
+      );
+      const row = rows.map(r => r.WeeklyPlan).filter(Boolean)[0];
+      return sendJson(res, 200, row
+        ? { plan: parseStoredPlan(row.plan), updated_at: row.MODIFIEDTIME || row.CREATEDTIME || null }
+        : { plan: emptyPlan(), updated_at: null });
+    }
+
+    // PUT /plan  (replace the user's weekly plan)
+    if (method === 'PUT' && path.endsWith('/plan')) {
+      const body = await getBody(req);
+      const { plan, error } = normalizePlan(body.plan);
+      if (error) return sendJson(res, 400, { error });
+      const rows = await zcql.executeZCQLQuery(
+        `SELECT ROWID FROM WeeklyPlan WHERE owner_id = '${uid}' LIMIT 0, 1`
+      );
+      const existing = rows.map(r => r.WeeklyPlan).filter(Boolean)[0];
+      const saved = existing
+        ? await datastore.table('WeeklyPlan').updateRow({ ROWID: existing.ROWID, plan: JSON.stringify(plan) })
+        : await datastore.table('WeeklyPlan').insertRow({ owner_id: uid, plan: JSON.stringify(plan) });
+      const row = flatRow(saved, 'WeeklyPlan');
+      return sendJson(res, 200, { plan, updated_at: row.MODIFIEDTIME || row.CREATEDTIME || null });
     }
 
     // DELETE /log/:id

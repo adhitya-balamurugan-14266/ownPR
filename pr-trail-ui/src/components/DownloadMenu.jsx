@@ -3,7 +3,7 @@ import { exportAllData } from '../api.js';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-function todayLocalStr() {
+export function todayLocalStr() {
   const d = new Date();
   return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
 }
@@ -36,7 +36,7 @@ export function filterExport(data, scope) {
   return { exported_at: data.exported_at, scope, logs, prs };
 }
 
-function saveJson(obj, filename) {
+export function saveJson(obj, filename) {
   const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

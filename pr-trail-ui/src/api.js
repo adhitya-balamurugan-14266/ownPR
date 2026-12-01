@@ -115,3 +115,11 @@ export async function fetchCurrentPRs() {
 export async function exportAllData() {
   return apiFetch('/export');
 }
+
+export async function fetchPlan() {
+  return apiFetch('/plan');
+}
+
+export async function savePlan(plan) {
+  return apiFetch('/plan', { method: 'PUT', body: JSON.stringify({ plan }) });
+}
