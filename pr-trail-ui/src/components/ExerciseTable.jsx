@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { addEntry, fetchEntries, updateEntry, deleteEntry, fetchExercises } from '../api.js';
 
 // Exercises where LESS weight means MORE strength (assisted machines)
@@ -20,7 +20,13 @@ function buildPivot(entries) {
   return { groups, order, maxSets };
 }
 
-export default function ExerciseTable({ logId, onPR }) {
+// Planned names (from Import Plan) that have no sets logged yet, in plan order
+function pendingPlanned(planned, entries) {
+  const logged = new Set(entries.map(e => String(e.exercise_name).toLowerCase()));
+  return planned.filter(n => !logged.has(n.toLowerCase()));
+}
+
+export default function ExerciseTable({ logId, onPR, plannedExercises = [] }) {
   const [entries,         setEntries]         = useState([]);
   const [loading,         setLoading]         = useState(true);
   const [error,           setError]           = useState('');
@@ -43,12 +49,17 @@ export default function ExerciseTable({ logId, onPR }) {
   const [savedExercises, setSavedExercises] = useState([]);
   // PR records hit this session: { [exercise_name]: [{ metric, new_best }, ...] }
   const [sessionPRs, setSessionPRs] = useState({});
+  const autoLocked = useRef(false);
 
   useEffect(() => {
     Promise.all([fetchEntries(logId), fetchExercises()])
       .then(([entries, names]) => {
         setEntries(entries);
         setSavedExercises(names);
+        // Start on the first planned exercise that still needs sets
+        const pending = pendingPlanned(plannedExercises, entries);
+        if (!autoLocked.current && pending.length) setCurrentExercise(pending[0]);
+        autoLocked.current = true;
       })
       .catch(e => setError(e.message))
       .finally(() => setLoading(false));
@@ -77,11 +88,9 @@ export default function ExerciseTable({ logId, onPR }) {
           return { ...prev, [exercise]: [...existing, { metric: result.pr_metric, new_best: result.new_best }] };
         });
       }
-      if (!currentExercise) {
-        setCurrentExercise(exercise);
-        // Backend auto-inserts the new name; update local list optimistically
-        setSavedExercises(prev => [...new Set([...prev, exercise])].sort());
-      }
+      if (!currentExercise) setCurrentExercise(exercise);
+      // Backend auto-inserts the new name; update local list optimistically
+      setSavedExercises(prev => [...new Set([...prev, exercise])].sort());
       setWeight('');
       setReps('');
     } catch (err) {
@@ -91,11 +100,19 @@ export default function ExerciseTable({ logId, onPR }) {
     }
   }
 
-  function handleNextExercise() {
-    setCurrentExercise('');
+  function lockExercise(name) {
+    setCurrentExercise(name);
     setExerciseInput('');
     setWeight('');
     setReps('');
+  }
+
+  // Next planned exercise still waiting for sets (after the current one), else free input
+  function handleNextExercise() {
+    const pending = pendingPlanned(plannedExercises, entries).filter(n => n !== currentExercise);
+    const curIdx = plannedExercises.indexOf(currentExercise);
+    const next = pending.find(n => plannedExercises.indexOf(n) > curIdx) || pending[0] || '';
+    lockExercise(next);
   }
 
   // ── Cell blur: commit or delete ───────────────────────────────────────────
@@ -164,13 +181,15 @@ export default function ExerciseTable({ logId, onPR }) {
 
   if (loading) return <div className="loading">Loading entries…</div>;
 
-  const { groups, order, maxSets } = buildPivot(entries);
+  const { groups, order, maxSets: loggedMaxSets } = buildPivot(entries);
+  const pending = pendingPlanned(plannedExercises, entries);
+  const maxSets = Math.max(loggedMaxSets, pending.length ? 1 : 0);
   const knownExercises = order;
   const allExercises = [...new Set([...savedExercises, ...knownExercises])].sort();
 
   return (
     <div className="exercise-table-wrap">
-      {order.length > 0 && (
+      {(order.length > 0 || pending.length > 0) && (
         <div className="table-scroll">
           <table className="exercise-table">
             <thead>
@@ -275,6 +294,18 @@ export default function ExerciseTable({ logId, onPR }) {
                   </tr>
                 );
               })}
+              {pending.map(name => (
+                <tr key={`planned-${name}`} className={`planned-row${currentExercise === name ? ' planned-row-current' : ''}`}>
+                  <td className="exercise-name">
+                    <button type="button" className="planned-log-btn" onClick={() => lockExercise(name)} title="Log sets for this exercise">
+                      <span className="planned-name">{name}</span>
+                      <span className="planned-cta">{currentExercise === name ? '● Logging' : '▶ Log sets'}</span>
+                    </button>
+                  </td>
+                  {Array.from({ length: maxSets }, (_, i) => <td key={i} className="set-cell">—</td>)}
+                  <td className="total-cell planned-total">Planned</td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
@@ -287,6 +318,11 @@ export default function ExerciseTable({ logId, onPR }) {
             <button type="button" className="btn-next-exercise" onClick={handleNextExercise}>
               + Next Exercise
             </button>
+            {pending.some(n => n !== currentExercise) && (
+              <button type="button" className="link-btn planned-other" onClick={() => lockExercise('')}>
+                Other…
+              </button>
+            )}
           </div>
         ) : (
           <input

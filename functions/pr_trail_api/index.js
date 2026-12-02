@@ -2,7 +2,8 @@
 const catalyst = require('zcatalyst-sdk-node');
 
 function sendJson(res, statusCode, data) {
-  res.writeHead(statusCode, { 'Content-Type': 'application/json' });
+  // no-store: never let the browser or the Slate edge replay an old reply (e.g. an empty plan)
+  res.writeHead(statusCode, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(data));
 }
 
@@ -78,6 +79,43 @@ function parseStoredPlan(text) {
     return emptyPlan();
   }
 }
+
+// ── Imported plan on a session (WorkoutLog.planned_exercises, JSON array) ────
+function parsePlanned(text) {
+  if (Array.isArray(text)) return text.filter(x => typeof x === 'string' && x.trim());
+  try {
+    const arr = JSON.parse(text || '[]');
+    return Array.isArray(arr) ? arr.filter(x => typeof x === 'string' && x.trim()) : [];
+  } catch {
+    return [];
+  }
+}
+
+// Union of two name lists, keeping order and dropping case-insensitive duplicates
+function mergePlanned(existing, incoming) {
+  const seen = new Set();
+  const out = [];
+  for (const n of [...existing, ...incoming]) {
+    const key = n.trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(n.trim());
+  }
+  return out;
+}
+
+function shapeLog(row) {
+  return {
+    ...row,
+    body_part:         row.body_part || '',
+    preworkout_taken:  boolVal(row.preworkout_taken),
+    bcaa_taken:        boolVal(row.bcaa_taken),
+    is_closed:         boolVal(row.is_closed),
+    planned_exercises: parsePlanned(row.planned_exercises)
+  };
+}
+
+const LOG_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 // Exercises where LESS weight means MORE strength (assisted machines)
 const INVERTED_WEIGHT_EXERCISES = new Set(['Assisted Dips', 'Assisted Pullups']);
@@ -297,12 +335,7 @@ module.exports = async (req, res) => {
       const result = await zcql.executeZCQLQuery(
         `SELECT * FROM WorkoutLog WHERE owner_id = '${uid}' ORDER BY log_date DESC LIMIT 0, 300`
       );
-      const rows = result.map(r => r.WorkoutLog).filter(Boolean).map(r => ({
-        ...r,
-        preworkout_taken: boolVal(r.preworkout_taken),
-        bcaa_taken:       boolVal(r.bcaa_taken),
-        is_closed:        boolVal(r.is_closed)
-      }));
+      const rows = result.map(r => r.WorkoutLog).filter(Boolean).map(shapeLog);
       return sendJson(res, 200, rows);
     }
 
@@ -315,6 +348,62 @@ module.exports = async (req, res) => {
       );
       const entries = result.map(r => r.ExerciseEntry).filter(Boolean);
       return sendJson(res, 200, entries);
+    }
+
+    // POST /log/import-plan  (load a weekday's planned exercises into that date's session)
+    if (method === 'POST' && path.endsWith('/log/import-plan')) {
+      const { log_date, day } = await getBody(req);
+      if (!LOG_DATE_RE.test(String(log_date || ''))) return sendJson(res, 400, { error: 'log_date must be YYYY-MM-DD' });
+      if (!WEEKDAYS.includes(day)) return sendJson(res, 400, { error: 'day must be a weekday name' });
+
+      const planRows = await zcql.executeZCQLQuery(`SELECT * FROM WeeklyPlan WHERE owner_id = '${uid}' LIMIT 0, 1`);
+      const planRow = planRows.map(r => r.WeeklyPlan).filter(Boolean)[0];
+      const dayPlan = (planRow ? parseStoredPlan(planRow.plan) : emptyPlan())[day];
+      if (dayPlan.rest || !dayPlan.exercises.length) return sendJson(res, 400, { error: `Nothing planned for ${day}` });
+
+      const logRows = await zcql.executeZCQLQuery(
+        `SELECT * FROM WorkoutLog WHERE owner_id = '${uid}' AND log_date = '${log_date}' LIMIT 0, 50`
+      );
+      const logs = logRows.map(r => r.WorkoutLog).filter(Boolean);
+      const open = logs.find(l => !boolVal(l.is_closed));
+      if (!open && logs.length) return sendJson(res, 409, { error: "Today's session is already closed" });
+
+      let saved;
+      if (open) {
+        const merged = mergePlanned(parsePlanned(open.planned_exercises), dayPlan.exercises);
+        saved = await datastore.table('WorkoutLog').updateRow({ ROWID: open.ROWID, planned_exercises: JSON.stringify(merged) });
+        saved = { ...open, ...flatRow(saved, 'WorkoutLog') };
+      } else {
+        saved = flatRow(await datastore.table('WorkoutLog').insertRow({
+          log_date,
+          body_part:         '',
+          preworkout_taken:  'false',
+          preworkout_qty:    0,
+          bcaa_taken:        'false',
+          bcaa_qty:          0,
+          is_closed:         'false',
+          owner_id:          uid,
+          planned_exercises: JSON.stringify(mergePlanned([], dayPlan.exercises))
+        }), 'WorkoutLog');
+      }
+      return sendJson(res, open ? 200 : 201, shapeLog(saved));
+    }
+
+    // PUT /log/:id/start  (choose body part + preworkout for a session created by Import Plan)
+    const startMatch = path.match(/\/log\/(\d+)\/start$/);
+    if (method === 'PUT' && startMatch) {
+      const logId = startMatch[1];
+      if (!(await ownsRow(zcql, 'WorkoutLog', logId, uid))) return sendJson(res, 404, { error: 'Log not found' });
+      const { body_part, preworkout_taken, preworkout_qty } = await getBody(req);
+      const bp = String(body_part || '').trim();
+      if (!bp) return sendJson(res, 400, { error: 'Select a body part' });
+      const updated = await datastore.table('WorkoutLog').updateRow({
+        ROWID:            logId,
+        body_part:        bp,
+        preworkout_taken: preworkout_taken ? 'true' : 'false',
+        preworkout_qty:   preworkout_taken ? (Number(preworkout_qty) || 0) : 0
+      });
+      return sendJson(res, 200, shapeLog(flatRow(updated, 'WorkoutLog')));
     }
 
     // PUT /log/:id/close
@@ -522,6 +611,7 @@ module.exports = async (req, res) => {
           preworkout_taken: boolVal(l.preworkout_taken),
           bcaa_taken:       boolVal(l.bcaa_taken),
           is_closed:        boolVal(l.is_closed),
+          planned_exercises: parsePlanned(l.planned_exercises),
           entries:          entriesByLog[String(l.ROWID)] || []
         };
       });

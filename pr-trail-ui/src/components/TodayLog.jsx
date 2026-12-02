@@ -1,20 +1,11 @@
 import { useState, useEffect } from 'react';
-import { createLog, fetchLogs, deleteLog } from '../api.js';
+import { createLog, fetchLogs, deleteLog, startLog } from '../api.js';
 import ConfirmModal from './ConfirmModal.jsx';
 import ExerciseTable from './ExerciseTable.jsx';
 import PRBanner from './PRBanner.jsx';
 import CloseLog from './CloseLog.jsx';
+import StartSessionForm from './StartSessionForm.jsx';
 
-const BODY_PARTS = [
-  'Chest', 'Shoulders', 'Back', 'Arms', 'Legs', 'Cardio',
-  'Chest and Triceps', 'Shoulders and Legs', 'Back and Biceps', 'Arms and Legs',
-  'Push Day A (Chest, Shoulder, Triceps)',
-  'Push Day B (Chest, Shoulder, Triceps)',
-  'Pull Day A (Back, Shoulder, Biceps)',
-  'Pull Day B (Back, Shoulder, Biceps)',
-  'Leg Day',
-  'Custom'
-];
 
 function todayStr() {
   const d = new Date();
@@ -33,12 +24,6 @@ export default function TodayLog() {
   const [deleting, setDeleting]       = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
-  // New-log form
-  const [bodyPart, setBodyPart]               = useState('');
-  const [preworkoutTaken, setPreworkoutTaken] = useState(false);
-  const [preworkoutQty, setPreworkoutQty]     = useState('');
-  const [creating, setCreating]               = useState(false);
-
   useEffect(() => {
     fetchLogs()
       .then(logs => {
@@ -49,18 +34,15 @@ export default function TodayLog() {
       .finally(() => setLoading(false));
   }, [today]);
 
-  async function handleCreate(e) {
-    e.preventDefault();
-    setError('');
-    setCreating(true);
-    try {
-      const log = await createLog(today, bodyPart, preworkoutTaken, preworkoutTaken ? parseFloat(preworkoutQty) || 0 : 0);
-      setTodayLog(log);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setCreating(false);
-    }
+  async function handleCreate(bodyPart, preworkoutTaken, preworkoutQty) {
+    const log = await createLog(today, bodyPart, preworkoutTaken, preworkoutQty);
+    setTodayLog(log);
+  }
+
+  // Session created by Import Plan: choose the body part + preworkout now
+  async function handleStart(bodyPart, preworkoutTaken, preworkoutQty) {
+    const log = await startLog(todayLog.ROWID, bodyPart, preworkoutTaken, preworkoutQty);
+    setTodayLog(prev => ({ ...prev, ...log }));
   }
 
   function handlePR(exerciseName, prMetric) {
@@ -78,6 +60,7 @@ export default function TodayLog() {
     try {
       await deleteLog(todayLog.ROWID);
       setTodayLog(null);
+      setDeleting(false);
     } catch (err) {
       setError(err.message);
       setDeleting(false);
@@ -102,46 +85,29 @@ export default function TodayLog() {
     return (
       <div className="new-log">
         <h2>New Session</h2>
-        <form onSubmit={handleCreate}>
-          <div className="field">
-            <label>What did you train today?</label>
-            <select value={bodyPart} onChange={e => setBodyPart(e.target.value)} required>
-              <option value="">Select body part…</option>
-              {BODY_PARTS.map(p => <option key={p} value={p}>{p}</option>)}
-            </select>
-          </div>
+        <StartSessionForm onSubmit={handleCreate} />
+      </div>
+    );
+  }
 
-          <div className="field">
-            <label className="checkbox-label">
-              <input
-                type="checkbox"
-                checked={preworkoutTaken}
-                onChange={e => setPreworkoutTaken(e.target.checked)}
-              />
-              Preworkout taken?
-            </label>
-          </div>
+  const planned = todayLog.planned_exercises || [];
 
-          {preworkoutTaken && (
-            <div className="field">
-              <label>Scoops</label>
-              <input
-                type="number"
-                placeholder="1"
-                value={preworkoutQty}
-                onChange={e => setPreworkoutQty(e.target.value)}
-                min="0.5"
-                step="0.5"
-              />
-            </div>
-          )}
-
-          {error && <p className="empty" style={{ color: '#ff6b6b', padding: 0 }}>{error}</p>}
-
-          <button type="submit" disabled={creating}>
-            {creating ? 'Starting…' : 'Start Session'}
-          </button>
-        </form>
+  if (!todayLog.body_part) {
+    return (
+      <div className="new-log">
+        <h2>Today&apos;s Plan Is Loaded</h2>
+        <StartSessionForm planned={planned} onSubmit={handleStart} />
+        <button className="link-btn start-form-delete" onClick={() => setConfirmDelete(true)} disabled={deleting}>
+          {deleting ? 'Deleting…' : 'Discard imported session'}
+        </button>
+        {confirmDelete && (
+          <ConfirmModal
+            title="Discard Session"
+            message="Remove today's imported session? You can import the plan again later."
+            onConfirm={() => { setConfirmDelete(false); handleDeleteLog(); }}
+            onCancel={() => setConfirmDelete(false)}
+          />
+        )}
       </div>
     );
   }
@@ -171,7 +137,7 @@ export default function TodayLog() {
         <span className="session-body-part">{todayLog.body_part}</span>
       </div>
 
-      <ExerciseTable logId={todayLog.ROWID} onPR={handlePR} />
+      <ExerciseTable logId={todayLog.ROWID} onPR={handlePR} plannedExercises={planned} />
 
       {confirmDelete && (
         <ConfirmModal

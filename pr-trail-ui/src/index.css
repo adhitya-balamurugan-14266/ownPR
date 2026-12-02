@@ -1289,3 +1289,118 @@ button { cursor: pointer; border: none; font-family: inherit; font-size: 14px; f
   .plan-editor-card { padding: 18px 14px 12px; }
   .pe-nav .btn-secondary, .pe-nav .modal-confirm-btn { padding: 9px 12px; }
 }
+
+/* ── Header HM logo → Home ── */
+.header-logo-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  line-height: 0;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: transform 0.15s, filter 0.15s;
+}
+.header-logo-btn:hover,
+.header-logo-btn:focus-visible { filter: brightness(1.15); transform: scale(1.05); }
+.header-logo-btn:focus-visible { outline: 2px solid #ffd700; outline-offset: 3px; }
+.header-logo-btn:active { transform: scale(0.96); }
+
+/* ── Import Plan (today's gold column) ── */
+.plan-table .plan-today-click { cursor: pointer; }
+.plan-table td.plan-today-click:hover { background: rgba(255, 215, 0, 0.12); }
+.plan-table td.plan-today { height: auto; min-height: 140px; }
+.plan-import {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed rgba(255, 215, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: default;
+}
+.plan-import-btn,
+.plan-import-go {
+  width: 100%;
+  border: none;
+  border-radius: 8px;
+  padding: 9px 10px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: filter 0.15s, transform 0.1s;
+}
+.plan-import-btn { background: #ffd700; color: #111; box-shadow: 0 4px 16px rgba(255, 215, 0, 0.25); }
+.plan-import-go { background: var(--accent); color: #fff; }
+.plan-import-btn:hover, .plan-import-go:hover { filter: brightness(1.08); }
+.plan-import-btn:active, .plan-import-go:active { transform: scale(0.97); }
+.plan-import-btn:disabled { opacity: 0.6; cursor: default; }
+.plan-import-note { margin: 0; font-size: 12px; color: var(--text-muted); }
+.plan-import-ok   { margin: 0; font-size: 12px; font-weight: 600; color: #4ade80; line-height: 1.35; }
+.plan-import-err  { margin: 0; font-size: 12px; color: #ff6b6b; line-height: 1.35; }
+
+/* ── Select body part (StartSessionForm) ── */
+.start-form { display: flex; flex-direction: column; gap: 14px; }
+.start-form.activate-form { gap: 10px; }
+.start-form .field { display: flex; flex-direction: column; }
+.start-form-label { font-weight: 700; color: #ffd700; }
+.planned-box {
+  border: 1px solid rgba(255, 215, 0, 0.35);
+  background: rgba(255, 215, 0, 0.06);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.planned-box-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #ffd700;
+  margin-bottom: 6px;
+}
+.planned-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text); }
+.planned-list li { overflow-wrap: anywhere; }
+.start-form-delete { display: block; margin: 14px auto 0; font-size: 12px; color: var(--text-muted); }
+.log-body-part-pending { color: #ffd700; font-style: italic; font-weight: 600; }
+
+/* ── Planned exercise rows in the session table ── */
+.planned-row td { color: var(--text-muted); }
+.planned-log-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.planned-name { font-weight: 600; color: var(--text); opacity: 0.75; }
+.planned-cta { font-size: 11px; font-weight: 700; color: #ffd700; letter-spacing: 0.03em; }
+.planned-row-current .planned-name { opacity: 1; }
+.planned-row-current td:first-child { box-shadow: inset 3px 0 0 #ffd700; }
+.planned-log-btn:hover .planned-name { opacity: 1; }
+.planned-total { font-size: 11px; font-style: italic; }
+.planned-other { font-size: 12px; color: var(--text-muted); margin-left: 4px; }
+.add-entry-form .exercise-locked .planned-other {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  text-decoration: underline;
+  padding: 8px 4px;
+  font-size: 12px;
+  font-weight: 500;
+  width: auto;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.add-entry-form .exercise-locked .planned-other:hover { color: var(--text); }
+@media (max-width: 640px) {
+  .exercise-locked { flex-wrap: wrap; }
+  .exercise-locked .locked-name { flex: 1 1 100%; }
+  .add-entry-form .exercise-locked .btn-next-exercise { width: auto; flex: 1 1 auto; }
+}

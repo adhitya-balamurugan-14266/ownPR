@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { fetchPlan } from '../api.js';
+import { fetchPlan, importPlan } from '../api.js';
 import { saveJson, todayLocalStr } from './DownloadMenu.jsx';
 import PlanEditor from './PlanEditor.jsx';
 import { WEEKDAYS, emptyPlan } from '../plan.js';
@@ -17,12 +17,15 @@ function prettyUpdated(ts) {
   return m ? `${Number(m[3])} ${MONTHS[Number(m[2]) - 1]} ${m[1]}` : null;
 }
 
-export default function PlanPage() {
+export default function PlanPage({ onGoToday }) {
   const [plan, setPlan]           = useState(null);
   const [updatedAt, setUpdatedAt] = useState(null);
   const [loading, setLoading]     = useState(true);
   const [error, setError]         = useState('');
   const [editing, setEditing]     = useState(false);
+  const [importOpen, setImportOpen]   = useState(false);
+  const [importing, setImporting]     = useState(false);
+  const [importResult, setImportResult] = useState(null); // { count } | { error }
   const scrollerRef = useRef(null);
   const todayRef    = useRef(null);
 
@@ -34,6 +37,20 @@ export default function PlanPage() {
       .catch(err => setError(err.message))
       .finally(() => setLoading(false));
   }, []);
+
+  // Coming back to the app: pull the latest saved plan (e.g. saved on another device),
+  // but never while the editor is open, so unsaved edits are not overwritten.
+  useEffect(() => {
+    if (editing) return;
+    function onVisible() {
+      if (document.visibilityState !== 'visible') return;
+      fetchPlan()
+        .then(res => { setPlan(res.plan || emptyPlan()); setUpdatedAt(res.updated_at || null); setError(''); })
+        .catch(() => {}); // keep showing what we have; the first load already reports errors
+    }
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [editing]);
 
   // Bring today's column into view on narrow screens without scrolling the page
   useEffect(() => {
@@ -52,6 +69,25 @@ export default function PlanPage() {
         exercises: plan[day].rest ? [] : [...plan[day].exercises]
       }))
     }, `hypertrophymax-plan-${todayLocalStr()}.json`);
+  }
+
+  async function handleImport(e) {
+    e.stopPropagation();
+    setImporting(true);
+    setImportResult(null);
+    try {
+      const log = await importPlan(todayLocalStr(), todayName);
+      setImportResult({ count: (log.planned_exercises || []).length });
+    } catch (err) {
+      setImportResult({ error: err.message });
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  function toggleImport() {
+    setImportOpen(o => !o);
+    setImportResult(null);
   }
 
   function handleSaved(res) {
@@ -79,7 +115,7 @@ export default function PlanPage() {
         <p className="plan-sub">
           {empty
             ? 'No plan yet. Tap Edit Plan to build your week.'
-            : updatedLabel ? `Updated ${updatedLabel}` : 'Your week at a glance'}
+            : `${updatedLabel ? `Updated ${updatedLabel}` : 'Your week at a glance'} · Tap today's gold column to import it into your workout`}
         </p>
       </div>
 
@@ -88,7 +124,12 @@ export default function PlanPage() {
           <thead>
             <tr>
               {WEEKDAYS.map(day => (
-                <th key={day} ref={day === todayName ? todayRef : null} className={day === todayName ? 'plan-today' : ''}>
+                <th
+                  key={day}
+                  ref={day === todayName ? todayRef : null}
+                  className={day === todayName ? 'plan-today plan-today-click' : ''}
+                  onClick={day === todayName ? toggleImport : undefined}
+                >
                   <span>{day}</span>
                   {day === todayName && <span className="plan-today-tag">TODAY</span>}
                 </th>
@@ -99,13 +140,42 @@ export default function PlanPage() {
             <tr>
               {WEEKDAYS.map(day => {
                 const d = plan[day];
+                const isToday = day === todayName;
+                const importable = !d.rest && d.exercises.length > 0;
                 return (
-                  <td key={day} className={day === todayName ? 'plan-today' : ''}>
+                  <td
+                    key={day}
+                    className={isToday ? 'plan-today plan-today-click' : ''}
+                    onClick={isToday ? toggleImport : undefined}
+                    title={isToday ? 'Tap to import today\'s plan' : undefined}
+                  >
                     {d.rest
                       ? <span className="plan-rest">REST DAY</span>
                       : d.exercises.length
                         ? <ol className="plan-list">{d.exercises.map(x => <li key={x}>{x}</li>)}</ol>
                         : <span className="plan-none">—</span>}
+
+                    {isToday && importOpen && (
+                      <div className="plan-import" onClick={e => e.stopPropagation()}>
+                        {!importable ? (
+                          <p className="plan-import-note">Nothing to import today</p>
+                        ) : importResult?.count !== undefined ? (
+                          <>
+                            <p className="plan-import-ok">✓ {importResult.count} exercise{importResult.count === 1 ? '' : 's'} loaded into today&apos;s workout</p>
+                            {onGoToday && (
+                              <button className="plan-import-go" onClick={onGoToday}>Go to Power Through Now →</button>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            <button className="plan-import-btn" onClick={handleImport} disabled={importing}>
+                              {importing ? 'Importing…' : 'Import Plan'}
+                            </button>
+                            {importResult?.error && <p className="plan-import-err">{importResult.error}</p>}
+                          </>
+                        )}
+                      </div>
+                    )}
                   </td>
                 );
               })}

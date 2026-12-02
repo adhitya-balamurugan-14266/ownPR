@@ -12,6 +12,7 @@ HypertrophyMAX (formerly OwnPR) is a personal gym tracking application built ent
 
 - **Invite-only sign-in** via Catalyst hosted login — every user sees only their own data (see [Authentication](#authentication))
 - Landing page with brand identity: a full-width red **Power Through Now** button (opens Today) and, beneath it, a row of three equal tiles with gold icons: **Current PRs** (at-a-glance snapshot), **History** (opens the past-sessions view directly) and **The Plan** (your weekly plan). Tiles lift and turn gold on hover/tap; the layout fits phones down to 320px wide
+- **HM logo = Home:** tap the HM logo in the header on any screen (Today, History, The Plan) to return to the landing page
 - Start a new session with body part selection and preworkout logging
 - Add exercises with set-by-set weight and rep tracking
 - Exercise locking — stay on the same exercise across sets; switch with "Next Exercise"
@@ -46,6 +47,17 @@ HypertrophyMAX (formerly OwnPR) is a personal gym tracking application built ent
 - **⬇ Export JSON** downloads `hypertrophymax-plan-<date>.json`: `{ exported_at, plan: [ { day, rest, exercises }, … ] }`, Monday → Sunday
 - Limits: up to 30 exercises per day, names up to 80 characters, duplicates on the same day are ignored; a plan too large for the `WeeklyPlan.plan` column (10,000 characters) is rejected with a clear message
 - Cancelling the editor with unsaved changes asks before discarding them
+- Switching back to the app re-loads the saved plan, so a plan saved on another device shows up without a manual refresh (skipped while the editor is open, so unsaved edits are never overwritten)
+- Every API reply is sent with `Cache-Control: no-store` and the app fetches with `cache: 'no-store'`, so neither the browser nor the Slate edge can show an old copy of the plan (v18.1)
+
+### Import Plan (today's plan → today's workout)
+- On **The Plan**, tap **today's gold column** and an **Import Plan** button appears inside it (only today's column responds; a rest day or empty day shows *Nothing to import today*)
+- **Import Plan** immediately creates today's session with that day's planned exercises loaded (no body part yet) and offers **Go to Power Through Now →**
+- **Power Through Now** (or today's row in **History**, labelled *Select body part*) then shows a **Select body part** section listing the imported exercises, with the body part dropdown and preworkout; **Start Session** saves them
+- In the session table the planned exercises appear as rows marked **▶ Log sets**; the first is pre-selected, **+ Next Exercise** moves to the next planned exercise that still has no sets, and **Other…** switches to typing any exercise
+- Close the session as usual with **Whey taken?**
+- Importing again the same day adds only exercises that aren't already loaded; importing after today's session is closed shows *Today's session is already closed*
+- *Discard imported session* (on the Select body part screen) removes the imported session if you change your mind
 
 ### REST Day Tracking
 - Every day between the first ever log and today that has no workout session is automatically shown as a **REST DAY** row in the history view
@@ -141,6 +153,7 @@ Five tables with ZCQL queries for all reads and writes. Every table has an `owne
 | `bcaa_qty` | Number | Scoops |
 | `is_closed` | Text | `'true'` / `'false'` |
 | `owner_id` | Text | Catalyst user ID of the owner |
+| `planned_exercises` | Text (optional) | JSON array of exercise names loaded by **Import Plan**; empty for normal sessions. A session created by Import Plan has an empty `body_part` until **Start Session** |
 
 **ExerciseEntry**
 | Column | Type | Notes |
@@ -177,7 +190,9 @@ All routes require a signed-in user (`401` otherwise) and only ever read or writ
 |---|---|---|
 | `GET` | `/whoami` | The signed-in user's ID and email |
 | `POST` | `/log` | Create a new workout session |
-| `GET` | `/logs` | Fetch all sessions |
+| `GET` | `/logs` | Fetch all sessions (each includes `planned_exercises`) |
+| `POST` | `/log/import-plan` | Body `{ log_date, day }`: load that weekday's planned exercises into the session for `log_date` (creates it with no body part, or merges into the open one; `409` if that day's session is closed, `400` if nothing is planned) |
+| `PUT` | `/log/:id/start` | Body `{ body_part, preworkout_taken, preworkout_qty }`: set body part + preworkout on a session created by Import Plan |
 | `PUT` | `/log/:id/close` | Close session, record BCAA data |
 | `DELETE` | `/log/:id` | Delete session and all its entries |
 | `GET` | `/log/:id/entries` | Fetch all sets for a session |
@@ -190,7 +205,7 @@ All routes require a signed-in user (`401` otherwise) and only ever read or writ
 | `GET` | `/current-prs` | Current best weight/reps/sets per exercise (snapshot view) |
 | `GET` | `/plan` | The user's weekly plan (an empty week if none saved yet) |
 | `PUT` | `/plan` | Replace the weekly plan (validated: 7 weekdays, ≤30 exercises/day, names ≤80 chars, rest days have no exercises, stored JSON ≤10,000 chars); upserts the user's single row |
-| `GET` | `/export` | Full data export — all logs (with nested entries) + PR records, as JSON |
+| `GET` | `/export` | Full data export — all logs (with nested entries and `planned_exercises`) + PR records, as JSON |
 
 ---
 
@@ -231,8 +246,9 @@ OwnPR/
     │
     └── src/
         ├── main.jsx                   # Auth gate: hosted-login redirect if signed out, then React mount
-        ├── App.jsx                    # Screen router: landing → app (today/history tabs) → plan + Log out; version label (v17)
-        ├── api.js                     # Same-origin fetch helpers (Catalyst headers, CSRF, 20s timeout) + signOut(), fetchPlan/savePlan
+        ├── App.jsx                    # Screen router: landing → app (today/history tabs) → plan; HM logo → Home; Log out; version label (v18.1)
+        ├── api.js                     # Same-origin fetch helpers (Catalyst headers, CSRF, 20s timeout) + signOut(), fetchPlan/savePlan, importPlan/startLog
+        ├── bodyParts.js               # Shared body-part list for the session dropdowns
         ├── plan.js                    # Shared weekday list (Monday → Sunday) + emptyPlan()
         ├── index.css                  # Global dark theme styles
         ├── App.css
@@ -243,7 +259,8 @@ OwnPR/
             ├── PlanEditor.jsx         # Day-by-day plan editor (add exercises, REST DAY auto-advance, review + save)
             ├── CurrentPRsModal.jsx    # Popup table of current-best weight/reps/sets per exercise
             ├── DownloadMenu.jsx       # Download JSON menu: Today / Any Day / Any Month / Legacy + pickers
-            ├── TodayLog.jsx           # Active session: create, log sets, close/delete
+            ├── TodayLog.jsx           # Active session: create, Select body part for imported plans, log sets, close/delete
+            ├── StartSessionForm.jsx   # "Select body part" + preworkout form (shows exercises imported from The Plan)
             ├── ExerciseTable.jsx      # Pivot table with exercise locking, inline edit/delete + totals column
             ├── HistoryAccordion.jsx   # Month-grouped sessions, REST day rows, make-active flow, Download menu
             ├── CloseLog.jsx           # Whey/BCAA intake form on session close

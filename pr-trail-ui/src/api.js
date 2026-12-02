@@ -32,6 +32,7 @@ async function apiFetch(path, options = {}) {
       ...options,
       headers: authHeaders(),
       credentials: 'include',
+      cache: 'no-store',
       signal: controller.signal
     });
   } catch (err) {
@@ -122,4 +123,15 @@ export async function fetchPlan() {
 
 export async function savePlan(plan) {
   return apiFetch('/plan', { method: 'PUT', body: JSON.stringify({ plan }) });
+}
+
+export async function importPlan(log_date, day) {
+  return apiFetch('/log/import-plan', { method: 'POST', body: JSON.stringify({ log_date, day }) });
+}
+
+export async function startLog(logId, body_part, preworkout_taken, preworkout_qty) {
+  return apiFetch(`/log/${logId}/start`, {
+    method: 'PUT',
+    body: JSON.stringify({ body_part, preworkout_taken, preworkout_qty })
+  });
 }

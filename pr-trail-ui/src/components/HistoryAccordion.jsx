@@ -1,19 +1,11 @@
 import { useState, useEffect } from 'react';
-import { fetchLogs, fetchEntries, fetchPRs, backfillPRs, deleteLog, createLog, closeLog } from '../api.js';
+import { fetchLogs, fetchEntries, fetchPRs, backfillPRs, deleteLog, createLog, closeLog, startLog } from '../api.js';
+import { BODY_PARTS } from '../bodyParts.js';
+import StartSessionForm from './StartSessionForm.jsx';
 import ExerciseTable from './ExerciseTable.jsx';
 import ConfirmModal from './ConfirmModal.jsx';
 import DownloadMenu from './DownloadMenu.jsx';
 
-const BODY_PARTS = [
-  'Chest', 'Shoulders', 'Back', 'Arms', 'Legs', 'Cardio',
-  'Chest and Triceps', 'Shoulders and Legs', 'Back and Biceps', 'Arms and Legs',
-  'Push Day A (Chest, Shoulder, Triceps)',
-  'Push Day B (Chest, Shoulder, Triceps)',
-  'Pull Day A (Back, Shoulder, Biceps)',
-  'Pull Day B (Back, Shoulder, Biceps)',
-  'Leg Day',
-  'Custom'
-];
 
 const WHEY_CUTOFF_DATE = '2026-10-03'; // supplement renamed BCAA -> Whey for sessions logged from this date on
 
@@ -280,6 +272,15 @@ function LogRow({ log: initialLog, onDelete, prs = [] }) {
     }
   }
 
+  // Session created by Import Plan: choose the body part + preworkout here
+  async function handleStart(bodyPart, preworkoutTaken, preworkoutQty) {
+    const updated = await startLog(log.ROWID, bodyPart, preworkoutTaken, preworkoutQty);
+    setLog(prev => ({ ...prev, ...updated }));
+  }
+
+  const pendingStart = !log.is_closed && !log.body_part;
+  const planned = log.planned_exercises || [];
+
   async function handleConfirmDelete() {
     setConfirming(false);
     setDeleting(true);
@@ -298,7 +299,7 @@ function LogRow({ log: initialLog, onDelete, prs = [] }) {
       {confirming && (
         <ConfirmModal
           title="Delete Session"
-          message={`Delete ${log.log_date} — ${log.body_part}? All sets will be permanently removed.`}
+          message={`Delete ${log.log_date} — ${log.body_part || "today's imported session"}? All sets will be permanently removed.`}
           onConfirm={handleConfirmDelete}
           onCancel={() => setConfirming(false)}
         />
@@ -306,7 +307,9 @@ function LogRow({ log: initialLog, onDelete, prs = [] }) {
       <div className="log-row">
         <button className="log-row-header" onClick={() => setOpen(!open)}>
           <span className="log-date">{log.log_date}</span>
-          <span className="log-body-part">{log.body_part}</span>
+          {pendingStart
+            ? <span className="log-body-part log-body-part-pending">Select body part</span>
+            : <span className="log-body-part">{log.body_part}</span>}
           {log.is_closed
             ? <span className="log-status">✓</span>
             : <span className="log-status-open">● Active</span>
@@ -324,7 +327,11 @@ function LogRow({ log: initialLog, onDelete, prs = [] }) {
         {deleteError && <p className="activate-error" style={{ margin: '4px 12px' }}>{deleteError}</p>}
         {prs.length > 0 && <PRDetailRow prs={prs} />}
 
-        {open && (
+        {open && pendingStart && (
+          <StartSessionForm compact planned={planned} onSubmit={handleStart} />
+        )}
+
+        {open && !pendingStart && (
           <>
             <SupplementRow log={log} />
             {log.is_closed
@@ -338,7 +345,7 @@ function LogRow({ log: initialLog, onDelete, prs = [] }) {
                 })()} />
               : (
                 <>
-                  <ExerciseTable logId={log.ROWID} onPR={() => {}} />
+                  <ExerciseTable logId={log.ROWID} onPR={() => {}} plannedExercises={planned} />
                   <form className="history-close-form" onSubmit={handleClose}>
                     <label className="checkbox-label">
                       <input
@@ -498,7 +505,7 @@ function MonthProgressChart({ activeCount, restCount, prCount, isGoodMonth, sess
 
 function MonthSection({ month, onDelete, onActivated, prsByLogId }) {
   const [year, monthNum] = month.key.split('-').map(Number);
-  const isMonthEnded = new Date() > new Date(year, monthNum, 0);
+  const isMonthEnded = new Date() >= new Date(year, monthNum, 1); // from the 1st of the next month
 
   const [open, setOpen]             = useState(!isMonthEnded);
   const [progressOpen, setProgress] = useState(false);
